@@ -164,15 +164,29 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
                 ShowFilesInTree,
                 progress => Dispatcher.BeginInvoke(() =>
                 {
-                    if (RootNode is not null || !IsScanning)
-                    {
-                        return;
-                    }
-
                     _totalBytes = progress.BytesScanned;
                     _fileCount = progress.FilesFound;
                     _folderCount = progress.DirectoriesScanned;
                     RaiseMetricChanges();
+                    
+                    // Display partial tree as it's being built
+                    if (progress.PartialRoot is not null)
+                    {
+                        if (RootNode is null)
+                        {
+                            RootNode = progress.PartialRoot;
+                            RootItems.Add(RootNode);
+                        }
+                        else
+                        {
+                            RootNode = progress.PartialRoot;
+                            if (RootItems.Count > 0)
+                            {
+                                RootItems[0] = RootNode;
+                            }
+                        }
+                    }
+                    
                     StatusText = $"Scanning {progress.CurrentPath}";
                 }),
                 _scanCancellation.Token);

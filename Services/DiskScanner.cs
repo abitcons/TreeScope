@@ -27,6 +27,7 @@ public sealed class DiskScanner
         var state = new ScanState(progress);
         var elapsed = Stopwatch.StartNew();
         var root = ScanDirectory(new DirectoryInfo(rootPath), includeFilesInTree, state, cancellationToken);
+        state.UpdatePartialRoot(root);
 
         elapsed.Stop();
         ApplyPercentages(root, root.SizeBytes);
@@ -245,12 +246,45 @@ public sealed class DiskScanner
 
         public Dictionary<string, ExtensionAccumulator> ExtensionStats { get; } = new(StringComparer.OrdinalIgnoreCase);
         public PriorityQueue<DiskItem, long> LargestFiles { get; } = new();
+        public DiskItem? PartialRoot { get; set; }
+        public object PartialRootLock { get; } = new();
         public int DirectoriesScanned { get; set; }
         public int FilesFound { get; set; }
         public long BytesScanned { get; set; }
         public int ErrorCount { get; set; }
 
-        public void Report(string currentPath)
+        
+        private DiskItem CloneAndApplyPercentages(DiskItem item, long rootSize)
+        {
+            var clone = new DiskItem
+            {
+                Name = item.Name,
+                FullPath = item.FullPath,
+                IsDirectory = item.IsDirectory,
+                SizeBytes = item.SizeBytes,
+                FileCount = item.FileCount,
+                FolderCount = item.FolderCount,
+                LastWriteTime = item.LastWriteTime,
+                PercentOfRoot = rootSize <= 0 ? 0 : item.SizeBytes * 100d / rootSize
+            };
+
+            foreach (var child in item.Children)
+            {
+                clone.Children.Add(CloneAndApplyPercentages(child, rootSize));
+            }
+
+            return clone;
+        }
+
+
+        public void UpdatePartialRoot(DiskItem root)
+        {
+            lock (PartialRootLock)
+            {
+                PartialRoot = root;
+            }
+        }
+public void Report(string currentPath)
         {
             if (_progress is null || _lastReport.ElapsedMilliseconds < 200)
             {
@@ -258,12 +292,21 @@ public sealed class DiskScanner
             }
 
             _lastReport.Restart();
-            _progress(new ScanProgressInfo(currentPath, DirectoriesScanned, FilesFound, BytesScanned));
+            DiskItem? partialRoot = null;
+            lock (PartialRootLock)
+            {
+                if (PartialRoot is not null)
+                {
+                    partialRoot = CloneAndApplyPercentages(PartialRoot, PartialRoot.SizeBytes);
+                }
+            }
+
+            _progress(new ScanProgressInfo(currentPath, DirectoriesScanned, FilesFound, BytesScanned, partialRoot));
         }
     }
 }
 
-public sealed record ScanProgressInfo(string CurrentPath, int DirectoriesScanned, int FilesFound, long BytesScanned);
+public sealed record ScanProgressInfo(string CurrentPath, int DirectoriesScanned, int FilesFound, long BytesScanned, DiskItem? PartialRoot = null);
 
 public sealed record ScanResult(
     DiskItem Root,
